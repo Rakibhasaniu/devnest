@@ -1,14 +1,12 @@
-/** All money values are integer poisha (1 BDT = 100 poisha). */
 export type Poisha = number;
 
-/** Selected option id -> quantity. Options with qty 0 may be omitted. */
 export type Config = Record<string, number>;
 
 export interface Option {
   id: string;
   name: string;
   price: Poisha;
-  /** ingredient id -> units consumed per 1 option unit. Empty = unlimited. */
+
   uses: Record<string, number>;
 }
 
@@ -31,7 +29,7 @@ export type Rule =
 export interface Ingredient {
   id: string;
   name: string;
-  /** null = unlimited */
+
   stock: number | null;
 }
 
@@ -50,7 +48,7 @@ export interface CartDiscountCoupon {
   percent: number;
   cap: Poisha;
   timeZone: string;
-  /** "HH:MM" local time in timeZone; valid only strictly before it */
+
   validBefore: string;
 }
 export type CartDiscount = CartDiscountThreshold | CartDiscountCoupon;
@@ -59,7 +57,7 @@ export interface Promotions {
   extrasDeal: { id: string; label: string; groupId: string; every: number };
   combo: { id: string; label: string; percent: number; conditions: { groupId: string; minUnits: number }[] };
   cartDiscounts: CartDiscount[];
-  /** On equal amounts, the discount listed first wins. */
+
   tieBreak: string[];
   vatPercent: number;
 }
@@ -75,7 +73,7 @@ export interface Menu {
 }
 
 export interface Violation {
-  code: 'min' | 'max' | 'step' | 'range' | 'maxDistinct' | 'maxPerOption' | 'requires' | 'excludes' | 'unknownOption';
+  code: 'invalidQty' | 'min' | 'max' | 'step' | 'range' | 'maxDistinct' | 'maxPerOption' | 'requires' | 'excludes' | 'unknownOption';
   groupId?: string;
   ruleId?: string;
   message: string;

@@ -53,4 +53,20 @@ describe('validate (rules engine)', () => {
     expect(validate({ x: 3 }, groups, [])).toEqual([]);
     expect(validate({ x: 4 }, groups, [])[0]!.message).toMatch(/Cups total must be 0-5 in steps of 3/);
   });
+
+  it('rejects negative and fractional quantities instead of letting them cancel out', () => {
+    const v = run({ croissant: 1, paratha: -1, scrambled: 1.5, fried: 0.5, sausage: 1 });
+    const bad = v.filter((x) => x.code === 'invalidQty').map((x) => x.message);
+    expect(bad).toHaveLength(3);
+  });
+
+  it('an active override does not hide a step violation in the same group', () => {
+    const groups = [
+      { id: 'b', name: 'Base', min: 1, max: 1, options: [{ id: 'k', name: 'K', price: 0, uses: {} }] },
+      { id: 'g', name: 'Cups', min: 0, max: 8, step: 2, options: [{ id: 'x', name: 'X', price: 0, uses: {} }] },
+    ];
+    const rules = [{ id: 'O', type: 'overrideLimit' as const, option: 'k', groupId: 'g', max: 4 }];
+    const codes = validate({ k: 1, x: 5 }, groups, rules).map((x) => x.code);
+    expect(codes).toEqual(expect.arrayContaining(['max', 'step']));
+  });
 });

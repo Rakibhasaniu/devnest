@@ -17,6 +17,7 @@ Settled decisions (from grilling, do not re-litigate):
 ---
 
 ## T1 — ShopServer core (CODER) — TC-13..17
+Status: DONE
 File: `src/server/shopServer.ts`, test `src/server/shopServer.test.ts`.
 Pure-ish class, no MSW, no `Date.now()` directly:
 ```ts
@@ -49,15 +50,18 @@ New order ids: `ORD-<n>` continuing after the highest existing number.
 Tests: TC-13 (3 adds same key -> 1 item, stock reduced once), TC-14, TC-15 (advance injected clock past 5:00; stock released; edit rejected 410; remove works), TC-16 (2 checkouts same key -> 1 order; cart empty; remaining stock not restored), TC-17 (new ShopServer on same storage still has orders; `JSON.parse(JSON.stringify(orders))` matches shape), plus D1 conflict (409 lists shortages, old reservation untouched).
 
 ## T2 — MSW + API client + server clock (CODER)
+Status: DONE
 - `src/server/handlers.ts`: MSW handlers over one ShopServer; server clock = `Date.now() + 90_000`. Routes under `/api`: GET menu, stock, cart, orders; POST cart/items, PUT cart/items/:id, DELETE cart/items/:id, POST price, POST checkout. Every response JSON carries `serverTime`. `/price` has 200–1500 ms latency and 15% failure (503); other routes small latency (50–150 ms). Settings overridable for tests.
 - `src/server/browser.ts`: `setupWorker`, localStorage storage adapter.
 - `src/client/api.ts`: typed fetch wrapper; every response updates the server clock offset.
 - `src/client/serverClock.ts`: `offset = serverTime - Date.now()`; `serverNow()`; React hook `useServerNow(intervalMs)`.
 
 ## T3 — usePricePreview (CODER) — TC-12
+Status: DONE
 `src/client/usePricePreview.ts`: `usePricePreview(request | null)` -> `{ status: 'idle'|'loading'|'ok'|'error', breakdown?, error?, retry() }`. Debounce 300 ms; AbortController on each new request; request-id check so an older response never overwrites a newer one. RTL test `src/client/usePricePreview.test.tsx` with out-of-order resolution (TC-12) and failure -> retry.
 
 ## T4 — UI (CODER)
+Status: DONE
 `src/App.tsx`, `src/main.tsx`, `src/components/*`. Plain, clean, responsive.
 - Builder: groups/options from menu, +/- per option, "can add N" from `canAddPerOption`, disabled at 0; qty 1–3; violations list; shortages message; async price preview with full breakdown + Retry; Add to Cart (idempotency key per attempt, disabled while violations/pending); edit mode = Save (PUT) using own allocation; D1/D3 messages.
 - Cart: items with countdown from `useServerNow` vs `expiresAt`; expired -> read-only badge, Remove only; Edit loads into builder; coupon input; payment method select (card/bkash/cash); cart total preview via /price; Pay (idempotency key, disabled while pending).
@@ -65,6 +69,7 @@ Tests: TC-13 (3 adds same key -> 1 item, stock reduced once), TC-14, TC-15 (adva
 - Dev toolbar: "Fail next reserve" toggle (for TC-14 demo).
 
 ## T5 — Sales assistant (CODER) — TC-18..20
+Status: DONE
 - `src/assistant/stats.ts`: pure fns over `StoredOrder[]`: `countOrders({date?})`, `totalRevenue({date?})`, `bestSellingOption()` (units = line qty × option qty, returns name + units + ties), `revenueByPaymentMethod()`, `averageOrderValue()`, `couponUsage()` (entered, applied, list of not-applied with reasons), `ordersOnDate({date: 'YYYY-MM-DD' Asia/Dhaka})`. Money returned in BDT strings AND poisha.
 - `src/assistant/tools.ts`: Gemini functionDeclarations + dispatcher (name -> fn), plus `explainUnavailable({topic})` returning available order fields.
 - `src/assistant/gemini.ts`: REST `generateContent` with tools via fetch; model from `VITE_GEMINI_MODEL` default `gemini-flash-latest`; key from `VITE_GEMINI_API_KEY`. Loop: model -> functionCall -> run tool on CURRENT orders -> functionResponse -> model text. D5 guard. Typed errors: missing key, invalid key (400/401/403 API_KEY_INVALID), quota (429), network.
@@ -78,3 +83,15 @@ Tests: TC-13 (3 adds same key -> 1 item, stock reduced once), TC-14, TC-15 (adva
 Review each CODER ticket against this file + Section 9; report findings; no style nits.
 
 ## T8 — DECISIONS.md + README (CEO)
+
+---
+
+## T9 — Bonus G (CODER) — after A–F green
+Status: DONE
+Decisions (CEO):
+- **One cart per browser, shared by all tabs.** The cart (items, add-item idempotency keys, nextItemNo) moves into the persisted state next to orders/sold, so a refresh or a second tab sees the same cart. Server remains the source of truth; storage is the "database".
+- **G1 Refresh keeps only still-valid reservations.** On load, ShopServer reads the persisted cart and the normal lazy sweep expires anything past `expiresAt` (server time). Client simply calls GET /api/cart after start; nothing cart-related is trusted from client memory.
+- **G2 Version number.** Persisted state gets `cartVersion: number`, incremented on every real cart write (add, edit, remove, checkout); an expiry sweep does NOT bump it (expiry is deterministic from expiresAt, and writes to expired items get 410). Every cart write request carries `expectedVersion`; mismatch -> 409 `CART_VERSION_CONFLICT` with the current cart + version, and NOTHING is changed. GET /api/cart returns `version`. Client: on conflict, reload cart + stock, show "Your cart changed in another tab — reloaded. Nothing was overwritten." and keep the builder's configuration. Idempotent replays (same key, already done) return the stored result regardless of version. Checkout also requires expectedVersion. Tabs also listen to the `storage` event and refetch cart/stock (nice-to-have, cheap).
+- **G3 Unfinished configuration survives refresh.** Client stores `{ config, qty, editingItemId, couponCode, paymentMethod }` in localStorage (try/catch, key `smart-order-builder/draft/v1`), restores on load. If `editingItemId` is no longer an active cart item after restore, drop edit mode and keep the config as a new configuration (same rule as D3). Cleared after a successful add/save.
+Tests: ShopServer: G1 (new server instance on same storage sees active item; past expiry it is expired + stock released), G2 (stale expectedVersion -> 409, state unchanged; idempotent replay ok). Client: draft save/restore unit test (pure helpers), RTL optional.
+Docs: README "Part G" section (CEO).

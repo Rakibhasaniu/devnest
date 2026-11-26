@@ -1,8 +1,7 @@
 import type { Config, Group, Ingredient } from './types';
 
-/** ingredient id -> units */
 export type Allocation = Record<string, number>;
-/** ingredient id -> units still free; ingredients that are unlimited are absent */
+
 export type Remaining = Record<string, number>;
 
 function add(into: Allocation, from: Allocation, factor = 1): Allocation {
@@ -10,7 +9,6 @@ function add(into: Allocation, from: Allocation, factor = 1): Allocation {
   return into;
 }
 
-/** Ingredients a configuration consumes, multiplied by the cart item quantity. */
 export function usageOf(config: Config, itemQty: number, groups: Group[]): Allocation {
   const out: Allocation = {};
   for (const g of groups) {
@@ -22,7 +20,6 @@ export function usageOf(config: Config, itemQty: number, groups: Group[]): Alloc
   return out;
 }
 
-/** Stock minus every allocation (active reservations and sold stock). */
 export function remainingStock(ingredients: Ingredient[], allocations: Allocation[]): Remaining {
   const out: Remaining = {};
   for (const i of ingredients) if (i.stock !== null) out[i.id] = i.stock;
@@ -37,14 +34,10 @@ export interface Shortage {
   missing: number;
 }
 
-/**
- * Every ingredient that is short for `need`. `ownAllocation` is what the item being
- * edited already holds: it counts as available to itself (net-difference rule).
- */
 export function shortages(need: Allocation, remaining: Remaining, ownAllocation: Allocation = {}): Shortage[] {
   const out: Shortage[] = [];
   for (const [ingredient, units] of Object.entries(need)) {
-    if (!(ingredient in remaining)) continue; // unlimited
+    if (!(ingredient in remaining)) continue;
     const available = (remaining[ingredient] ?? 0) + (ownAllocation[ingredient] ?? 0);
     if (units > available) out.push({ ingredient, missing: units - available });
   }
@@ -57,10 +50,6 @@ export function formatShortages(list: Shortage[], ingredients: Ingredient[]): st
   return `Short: ${list.map((s) => `${s.missing} ${name(s.ingredient)}`).join(', ')}`;
 }
 
-/**
- * For every option: how many more units can be added to the configuration right now.
- * null = unlimited (option uses no stocked ingredient).
- */
 export function canAddPerOption(args: {
   config: Config;
   itemQty: number;

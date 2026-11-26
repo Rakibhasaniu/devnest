@@ -3,14 +3,11 @@ import { validate } from '../domain/validate';
 import { priceCart, priceUnit, type CartBreakdown, type CartLineInput } from '../domain/pricing';
 import { formatShortages, remainingStock, shortages, usageOf, type Allocation, type Remaining, type Shortage } from '../domain/stock';
 
-// ---------- public types ----------
-
 export interface KeyValueStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
 
-/** Default storage: a plain Map. The browser passes a localStorage adapter instead. */
 export function memoryStorage(): KeyValueStorage {
   const map = new Map<string, string>();
   return {
@@ -36,7 +33,7 @@ export interface CartItem {
   id: string;
   config: Config;
   qty: number;
-  /** ingredients this item holds; empty once expired (released) */
+
   allocation: Allocation;
   unitPrice: Poisha;
   reservedAt: string;
@@ -80,15 +77,18 @@ export interface ApiError {
   message: string;
   violations?: Violation[];
   shortages?: Shortage[];
+
+  cart?: { items: CartItem[]; version: number };
 }
 export type Result<T> =
-  | { ok: true; data: T; serverTime: string }
+
+  | { ok: true; data: T; version: number; serverTime: string }
   | { ok: false; status: ErrorStatus; error: ApiError; serverTime: string };
 
 export interface ShopServerOptions {
   menu: Menu;
   seed: SeedFile;
-  /** server clock in epoch ms; the only source of time inside the server */
+
   now: () => number;
   storage?: KeyValueStorage;
   faults?: { failNextReserve?: boolean };
@@ -97,36 +97,57 @@ export interface ShopServerOptions {
   timeZone?: string;
 }
 
-/** Everything that must survive a reload lives in this one object under one storage key. */
 interface PersistedState {
   version: 1;
   orders: StoredOrder[];
-  /** ingredients consumed by paid orders (seed orders do not consume stock) */
+
   sold: Allocation;
-  /** checkout idempotency key -> order id */
+
   checkoutKeys: Record<string, string>;
+
+  cart: PersistedCart;
+
+  cartVersion: number;
+}
+
+interface PersistedCart {
+  items: CartItem[];
+
+  addKeys: Record<string, string>;
+  nextItemNo: number;
+}
+
+const emptyCart = (): PersistedCart => ({ items: [], addKeys: {}, nextItemNo: 1 });
+
+function isCart(c: unknown): c is PersistedCart {
+  const cart = c as Partial<PersistedCart> | null | undefined;
+  return (
+    !!cart &&
+    Array.isArray(cart.items) &&
+    typeof cart.addKeys === 'object' &&
+    cart.addKeys !== null &&
+    typeof cart.nextItemNo === 'number'
+  );
+}
+
+export interface VersionCheck {
+  expectedVersion?: number;
 }
 
 export const STORAGE_KEY = 'smart-order-builder/v1';
 
-// ---------- server ----------
-
 export class ShopServer {
   readonly menu: Menu;
-  /** mutable on purpose: the dev toolbar flips failNextReserve */
+
   readonly faults: { failNextReserve?: boolean };
   private readonly now: () => number;
   private readonly storage: KeyValueStorage;
   private readonly reservationMs: number;
   private readonly maxItemQty: number;
   private readonly timeZone: string;
+  private readonly seed: SeedFile;
 
   private state: PersistedState;
-  /** The cart is in memory only. */
-  private items: CartItem[] = [];
-  /** add-item idempotency key -> cart item id */
-  private addKeys = new Map<string, string>();
-  private nextItemNo = 1;
 
   constructor(opts: ShopServerOptions) {
     this.menu = opts.menu;
@@ -137,17 +158,43 @@ export class ShopServer {
     this.maxItemQty = opts.maxItemQty ?? 3;
     this.timeZone = opts.timeZone ?? 'Asia/Dhaka';
 
-    const raw = this.storage.getItem(STORAGE_KEY);
-    if (raw) {
-      this.state = JSON.parse(raw) as PersistedState;
-    } else {
-      // First start: price the seed orders at their own createdAt.
-      this.state = { version: 1, orders: opts.seed.orders.map((o) => this.seedToOrder(o)), sold: {}, checkoutKeys: {} };
-      this.save();
-    }
+    this.seed = opts.seed;
+    this.state = this.load();
   }
 
-  // ----- reads -----
+  private load(): PersistedState {
+    const raw = this.storage.getItem(STORAGE_KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as Partial<PersistedState>;
+        if (
+          parsed.version === 1 &&
+          Array.isArray(parsed.orders) &&
+          typeof parsed.sold === 'object' && parsed.sold !== null &&
+          typeof parsed.checkoutKeys === 'object' && parsed.checkoutKeys !== null
+        ) {
+
+          return {
+            ...(parsed as PersistedState),
+            cart: isCart(parsed.cart) ? parsed.cart : emptyCart(),
+            cartVersion: typeof parsed.cartVersion === 'number' ? parsed.cartVersion : 0,
+          };
+        }
+      } catch {
+
+      }
+    }
+    const fresh: PersistedState = {
+      version: 1,
+      orders: this.seed.orders.map((o) => this.seedToOrder(o)),
+      sold: {},
+      checkoutKeys: {},
+      cart: emptyCart(),
+      cartVersion: 0,
+    };
+    this.storage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+    return fresh;
+  }
 
   getMenu() {
     return { menu: this.menu, serverTime: this.iso() };
@@ -158,12 +205,13 @@ export class ShopServer {
     return { remaining: this.remaining(), serverTime: this.iso() };
   }
 
-  getCart(): { items: CartItem[]; serverTime: string } {
+  getCart(): { items: CartItem[]; version: number; serverTime: string } {
     this.sweep();
-    return { items: this.items.map((i) => ({ ...i })), serverTime: this.iso() };
+    return { ...this.cartSnapshot(), serverTime: this.iso() };
   }
 
   getOrders(): { orders: StoredOrder[]; serverTime: string } {
+    this.state = this.load();
     return { orders: this.state.orders, serverTime: this.iso() };
   }
 
@@ -172,15 +220,18 @@ export class ShopServer {
     return { breakdown, serverTime: this.iso() };
   }
 
-  // ----- cart writes -----
-
-  addItem(req: { idempotencyKey: string; config: Config; qty: number }): Result<CartItem> {
+  addItem(req: { idempotencyKey: string; config: Config; qty: number } & VersionCheck): Result<CartItem> {
     this.sweep();
-    // Idempotency: a retried request (same key) gets the item created the first time
-    // and must NOT reserve stock a second time.
-    const existingId = this.addKeys.get(req.idempotencyKey);
-    const existing = existingId ? this.items.find((i) => i.id === existingId) : undefined;
-    if (existing) return this.ok({ ...existing });
+
+    const existingId = this.state.cart.addKeys[req.idempotencyKey];
+    if (existingId) {
+      const existing = this.state.cart.items.find((i) => i.id === existingId);
+      if (existing && existing.status === 'active') return this.ok({ ...existing });
+
+      return this.fail(410, 'KEY_ALREADY_USED', 'This add was already completed and that item is no longer active.');
+    }
+    const stale = this.versionConflict(req.expectedVersion);
+    if (stale) return stale;
 
     const invalid = this.checkConfig(req.config, req.qty);
     if (invalid) return invalid;
@@ -192,15 +243,21 @@ export class ShopServer {
     const reserved = this.reserve(need, {});
     if (!reserved) return this.reserveFailed();
 
-    const item = this.makeItem(`item-${this.nextItemNo++}`, req.config, req.qty, need);
-    this.items = [...this.items, item];
-    this.addKeys.set(req.idempotencyKey, item.id);
+    const cart = this.state.cart;
+    const item = this.makeItem(`item-${cart.nextItemNo}`, req.config, req.qty, need);
+    this.commitCart({
+      items: [...cart.items, item],
+      addKeys: { ...cart.addKeys, [req.idempotencyKey]: item.id },
+      nextItemNo: cart.nextItemNo + 1,
+    });
     return this.ok({ ...item });
   }
 
-  editItem(id: string, req: { config: Config; qty: number }): Result<CartItem> {
+  editItem(id: string, req: { config: Config; qty: number } & VersionCheck): Result<CartItem> {
     this.sweep();
-    const old = this.items.find((i) => i.id === id);
+    const stale = this.versionConflict(req.expectedVersion);
+    if (stale) return stale;
+    const old = this.state.cart.items.find((i) => i.id === id);
     if (!old) return this.fail(404, 'NOT_FOUND', `Cart item ${id} not found`);
     if (old.status === 'expired') {
       return this.fail(410, 'RESERVATION_EXPIRED', 'Reservation expired, stock released.');
@@ -209,43 +266,44 @@ export class ShopServer {
     const invalid = this.checkConfig(req.config, req.qty);
     if (invalid) return invalid;
 
-    // Net difference: the item's own allocation counts as available to itself.
     const need = usageOf(req.config, req.qty, this.menu.groups);
     const short = shortages(need, this.remaining(), old.allocation);
-    // D1: reject the whole edit and leave the old reservation untouched.
+
     if (short.length > 0) return this.conflict(short);
 
     const reserved = this.reserve(need, old.allocation);
     if (!reserved) return this.reserveFailed();
 
-    // Atomic swap: the old item is replaced in one assignment, so there is never a moment
-    // where both (or neither) allocation is held. The swap starts a fresh 5-minute hold.
-    const updated = this.makeItem(old.id, req.config, req.qty, need);
-    this.items = this.items.map((i) => (i.id === id ? updated : i));
+    const updated = { ...this.makeItem(old.id, req.config, req.qty, need), reservedAt: old.reservedAt, expiresAt: old.expiresAt };
+    this.commitCart({ ...this.state.cart, items: this.state.cart.items.map((i) => (i.id === id ? updated : i)) });
     return this.ok({ ...updated });
   }
 
-  removeItem(id: string): Result<{ id: string }> {
+  removeItem(id: string, req: VersionCheck = {}): Result<{ id: string }> {
     this.sweep();
-    if (!this.items.some((i) => i.id === id)) return this.fail(404, 'NOT_FOUND', `Cart item ${id} not found`);
-    this.items = this.items.filter((i) => i.id !== id);
+    const stale = this.versionConflict(req.expectedVersion);
+    if (stale) return stale;
+    const items = this.state.cart.items;
+    if (!items.some((i) => i.id === id)) return this.fail(404, 'NOT_FOUND', `Cart item ${id} not found`);
+    this.commitCart({ ...this.state.cart, items: items.filter((i) => i.id !== id) });
     return this.ok({ id });
   }
 
-  checkout(req: { idempotencyKey: string; paymentMethod: PaymentMethod; couponCode?: string | null }): Result<StoredOrder> {
+  checkout(req: { idempotencyKey: string; paymentMethod: PaymentMethod; couponCode?: string | null } & VersionCheck): Result<StoredOrder> {
     this.sweep();
-    // Idempotency (D4): the same key always returns the order created the first time.
+
     const doneId = this.state.checkoutKeys[req.idempotencyKey];
     const done = doneId ? this.state.orders.find((o) => o.id === doneId) : undefined;
     if (done) return this.ok(done);
+    const stale = this.versionConflict(req.expectedVersion);
+    if (stale) return stale;
 
     if (!PAYMENT_METHODS.includes(req.paymentMethod)) {
       return this.fail(400, 'INVALID_PAYMENT_METHOD', `Unknown payment method ${String(req.paymentMethod)}`);
     }
-    const active = this.items.filter((i) => i.status === 'active');
+    const active = this.state.cart.items.filter((i) => i.status === 'active');
     if (active.length === 0) return this.fail(400, 'EMPTY_CART', 'There are no active items to pay for.');
 
-    // D2: the cart discount is decided here, with SERVER time.
     const createdMs = this.now();
     const breakdown = priceCart(
       { lines: active.map((i) => ({ qty: i.qty, options: i.config })), couponCode: req.couponCode },
@@ -255,7 +313,6 @@ export class ShopServer {
     );
     const order = this.toOrder(this.nextOrderId(), 'checkout', new Date(createdMs).toISOString(), req.paymentMethod, breakdown);
 
-    // Commit everything in one new state object: reserved -> sold, order stored, key remembered.
     const sold = { ...this.state.sold };
     for (const i of active) for (const [k, v] of Object.entries(i.allocation)) sold[k] = (sold[k] ?? 0) + v;
     this.state = {
@@ -263,48 +320,63 @@ export class ShopServer {
       orders: [...this.state.orders, order],
       sold,
       checkoutKeys: { ...this.state.checkoutKeys, [req.idempotencyKey]: order.id },
+      cart: { ...emptyCart(), nextItemNo: this.state.cart.nextItemNo },
+      cartVersion: this.state.cartVersion + 1,
     };
     this.save();
-    this.items = [];
-    this.addKeys.clear();
     return this.ok(order);
   }
-
-  // ----- internals -----
 
   private iso(): string {
     return new Date(this.now()).toISOString();
   }
 
-  /** Lazy expiry: called at the start of every operation. Expired items keep their place but release stock. */
   private sweep(): void {
+    this.state = this.load();
     const nowMs = this.now();
-    this.items = this.items.map((i) =>
-      i.status === 'active' && Date.parse(i.expiresAt) <= nowMs ? { ...i, status: 'expired', allocation: {} } : i,
-    );
+    const isDue = (i: CartItem) => i.status === 'active' && Date.parse(i.expiresAt) <= nowMs;
+    if (!this.state.cart.items.some(isDue)) return;
+
+    const items = this.state.cart.items.map((i): CartItem => (isDue(i) ? { ...i, status: 'expired', allocation: {} } : i));
+    this.state = { ...this.state, cart: { ...this.state.cart, items } };
+    this.save();
+  }
+
+  private commitCart(cart: PersistedCart): void {
+    this.state = { ...this.state, cart, cartVersion: this.state.cartVersion + 1 };
+    this.save();
+  }
+
+  private cartSnapshot(): { items: CartItem[]; version: number } {
+    return { items: this.state.cart.items.map((i) => ({ ...i })), version: this.state.cartVersion };
+  }
+
+  private versionConflict(expected: number | undefined): Result<never> | null {
+    if (expected === undefined || expected === this.state.cartVersion) return null;
+    return {
+      ok: false,
+      status: 409,
+      error: { code: 'CART_VERSION_CONFLICT', message: 'Your cart changed in another tab — reloaded. Nothing was overwritten.', cart: this.cartSnapshot() },
+      serverTime: this.iso(),
+    };
   }
 
   private remaining(): Remaining {
-    const held = this.items.filter((i) => i.status === 'active').map((i) => i.allocation);
+    const held = this.state.cart.items.filter((i) => i.status === 'active').map((i) => i.allocation);
     return remainingStock(this.menu.ingredients, [this.state.sold, ...held]);
   }
 
-  /**
-   * Reserve `need` (minus what the item already holds) on a WORKING COPY of the remaining stock.
-   * Nothing is written to real state here; the caller commits by swapping the items array.
-   * If anything throws half-way (TC-14 fault), the working copy is simply dropped.
-   */
   private reserve(need: Allocation, own: Allocation): boolean {
     try {
+
+      const injectFault = this.faults.failNextReserve === true;
+      this.faults.failNextReserve = false;
       const working: Remaining = { ...this.remaining() };
       for (const [ingredient, units] of Object.entries(need)) {
-        if (!(ingredient in working)) continue; // unlimited
+        if (!(ingredient in working)) continue;
         working[ingredient] = (working[ingredient] ?? 0) + (own[ingredient] ?? 0) - units;
-        // TC-14: simulate a crash after the first ingredient was taken on the working copy.
-        if (this.faults.failNextReserve) {
-          this.faults.failNextReserve = false;
-          throw new Error('Injected reserve fault');
-        }
+
+        if (injectFault) throw new Error('Injected reserve fault');
         if ((working[ingredient] ?? 0) < 0) throw new Error(`Oversold ${ingredient}`);
       }
       return true;
@@ -383,7 +455,7 @@ export class ShopServer {
   }
 
   private ok<T>(data: T): Result<T> {
-    return { ok: true, data, serverTime: this.iso() };
+    return { ok: true, data, version: this.state.cartVersion, serverTime: this.iso() };
   }
 
   private fail(status: ErrorStatus, code: string, message: string): Result<never> {

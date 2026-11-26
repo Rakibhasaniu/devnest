@@ -33,11 +33,11 @@ describe('shared ingredient stock', () => {
   it('per-option "can still add" counts, 0 when out, null when unlimited', () => {
     const free = remainingStock(ing, []);
     const counts = canAddPerOption({ config: { omelette: 2 }, itemQty: 1, remaining: free, groups: g });
-    expect(counts.omelette).toBe(3); // 10 eggs - 4 used by the config = 6 -> 3 omelettes
+    expect(counts.omelette).toBe(3);
     expect(counts.fried).toBe(6);
     expect(counts.ketchup).toBeNull();
     const qty3 = canAddPerOption({ config: { omelette: 2 }, itemQty: 3, remaining: free, groups: g });
-    expect(qty3.omelette).toBe(0); // 4 * 3 = 12 eggs already > 10
+    expect(qty3.omelette).toBe(0);
     const editing = canAddPerOption({ config: B, itemQty: 1, remaining, ownAllocation: bAlloc, groups: g });
     expect(editing.fried).toBe(0);
     expect(editing.croissant).toBe(1);

@@ -35,11 +35,11 @@ describe('priceCart (integer poisha)', () => {
   });
 
   it('tie between C1 and C2 picks C1', () => {
-    // a subtotal where 15% == 100 BDT exactly is impossible above 1,200, so use a custom promo set
+
     const promos = { ...menu.promotions, cartDiscounts: menu.promotions.cartDiscounts.map((d) => (d.type === 'coupon' ? { ...d, cap: 10000 } : d)) };
     const r = priceCart(cartBC('morning15'), menu, promos, dhaka('09:00:00'));
     expect(r.discount?.id).toBe('C1');
-    expect(r.coupon).toMatchObject({ valid: true, applied: false });
+    expect(r.coupon).toMatchObject({ valid: true, applied: false, reason: 'Valid, but C1 gives the same discount and takes priority' });
   });
 
   it('half-up rounding helpers', () => {

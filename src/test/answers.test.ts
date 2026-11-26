@@ -1,11 +1,3 @@
-/**
- * T6: computes the answers to Q1-Q8 from the pure domain engines only
- * (validate, priceUnit/priceCart, usageOf/remainingStock/shortages).
- * Run: npm run answers
- *
- * Each `expect` holds a value that was hand-checked independently from the
- * menu (Appendix A); the engine output is printed next to it.
- */
 import { describe, it, expect } from 'vitest';
 import { validate } from '../domain/validate';
 import { priceCart, priceUnit, formatBDT, type CartInput } from '../domain/pricing';
@@ -59,8 +51,7 @@ describe('ANSWERS Q1-Q8', () => {
   });
 
   it('Q2: cheapest valid configuration (generic search over the option space)', () => {
-    // Per group, enumerate every quantity vector that can satisfy the group on its own
-    // (min, step, maxDistinct, maxPerOption, and the largest max any override could give).
+
     const perGroup = (g: Group): Config[] => {
       const overrideMaxes = menu.rules.flatMap((r) => (r.type === 'overrideLimit' && r.groupId === g.id ? [r.max] : []));
       const cap = g.max === undefined ? (g.maxPerOption ?? 1) * g.options.length : Math.max(g.max, ...overrideMaxes);
@@ -105,7 +96,7 @@ describe('ANSWERS Q1-Q8', () => {
     ]);
     expect(best).toBe(36000);
     expect(winners).toContainEqual({ toast: 1, fried: 2, tofu: 1 });
-    expect(winners).toHaveLength(2); // with and without free Ketchup
+    expect(winners).toHaveLength(2);
   }, 60_000);
 
   it('Q3: A x3 with MORNING15 at 10:30 and at 11:30', () => {

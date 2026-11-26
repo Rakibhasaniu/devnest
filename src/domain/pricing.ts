@@ -1,32 +1,27 @@
 import type { Config, Menu, Poisha, Promotions } from './types';
 
-/** Round n/d half-up using integers only (n >= 0, d > 0). No floats touch money. */
 export function divRoundHalfUp(n: number, d: number): number {
   return Math.floor((2 * n + d) / (2 * d));
 }
 
-/** percent% of amount, rounded half-up to the nearest poisha. */
 export function percentOf(amount: Poisha, percent: number): Poisha {
   return divRoundHalfUp(amount * percent, 100);
 }
 
 export interface UnitBreakdown {
-  unitSubtotal: Poisha; // step 1
-  extrasDeal: Poisha; // step 2 discount
-  combo: Poisha; // step 3 discount
-  unitPrice: Poisha; // after steps 1-3
+  unitSubtotal: Poisha;
+  extrasDeal: Poisha;
+  combo: Poisha;
+  unitPrice: Poisha;
 }
 
-/** Steps 1-3 for ONE unit of a configured item. */
 export function priceUnit(config: Config, menu: Pick<Menu, 'product' | 'groups'>, promos: Promotions): UnitBreakdown {
   const unitsInGroup = (groupId: string) =>
     menu.groups.find((g) => g.id === groupId)?.options.reduce((s, o) => s + (config[o.id] ?? 0), 0) ?? 0;
 
-  // Step 1
   let unitSubtotal = menu.product.basePrice;
   for (const g of menu.groups) for (const o of g.options) unitSubtotal += o.price * (config[o.id] ?? 0);
 
-  // Step 2: P2 extras deal - floor(units / every) cheapest extra units are free
   let extrasDeal = 0;
   const dealGroup = menu.groups.find((g) => g.id === promos.extrasDeal.groupId);
   if (dealGroup && promos.extrasDeal.every > 0) {
@@ -38,7 +33,6 @@ export function priceUnit(config: Config, menu: Pick<Menu, 'product' | 'groups'>
   }
   const afterStep2 = unitSubtotal - extrasDeal;
 
-  // Step 3: P1 combo - percent off the step-2 amount when every condition holds
   const comboApplies = promos.combo.conditions.every((c) => unitsInGroup(c.groupId) >= c.minUnits);
   const combo = comboApplies ? percentOf(afterStep2, promos.combo.percent) : 0;
 
@@ -67,21 +61,20 @@ export type CouponStatus =
 export interface CartBreakdown {
   lines: PricedLine[];
   subtotal: Poisha;
-  /** Every cart discount that was eligible, with its amount. */
+
   candidates: { id: string; label: string; amount: Poisha }[];
-  /** The single discount applied (largest; tie -> tieBreak order), or null. */
+
   discount: { id: string; label: string; amount: Poisha } | null;
   coupon: CouponStatus;
   discountedSubtotal: Poisha;
   vat: Poisha;
-  /** discounted subtotal + VAT, before rounding to whole BDT */
+
   payableExact: Poisha;
-  /** rounded half-up to whole BDT, still expressed in poisha (multiple of 100) */
+
   payable: Poisha;
   pricedAt: string;
 }
 
-/** Seconds since local midnight of `epochMs` in an IANA time zone. */
 export function localSecondsOfDay(epochMs: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone,
@@ -99,10 +92,6 @@ function hhmmToSeconds(hhmm: string): number {
   return h * 3600 + m * 60;
 }
 
-/**
- * Pure pricing engine shared by the mock server, the UI and the tests.
- * Order: 1 unit subtotal, 2 extras deal, 3 combo, 4 lines, 5 one cart discount, 6 VAT + rounding.
- */
 export function priceCart(
   cart: CartInput,
   menu: Pick<Menu, 'product' | 'groups'>,
@@ -148,7 +137,14 @@ export function priceCart(
     const won = discount !== null && promos.cartDiscounts.find((d) => d.id === discount.id)?.type === 'coupon';
     coupon = won
       ? { ...coupon, applied: true, reason: 'Applied' }
-      : { ...coupon, applied: false, reason: `Valid, but ${discount?.id ?? 'another discount'} gives a larger discount` };
+      : {
+          ...coupon,
+          applied: false,
+          reason:
+            discount !== null && candidates.some((c) => c.id !== discount.id && c.amount === discount.amount)
+              ? `Valid, but ${discount.id} gives the same discount and takes priority`
+              : `Valid, but ${discount?.id ?? 'another discount'} gives a larger discount`,
+        };
   }
 
   const discountedSubtotal = subtotal - (discount?.amount ?? 0);
@@ -170,7 +166,6 @@ export function priceCart(
   };
 }
 
-/** 165950 -> "1,659.50" */
 export function formatBDT(p: Poisha): string {
   const sign = p < 0 ? '-' : '';
   const abs = Math.abs(p);

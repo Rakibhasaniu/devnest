@@ -80,9 +80,3 @@ Done after A–F were green and tested.
 - **One mock server instance per tab, shared storage.** With MSW, each tab runs its own ShopServer. All state (orders, sold stock, cart, cart version) lives in localStorage and is re-read and written back inside one synchronous call per request, so tabs behave like clients of one server (see Part G). A real backend would need a database transaction here; localStorage has no locking across tabs, so this is only as atomic as one synchronous JavaScript call.
 - **Price locked at Pay (D2).** The cart shows a live preview. The real price is whatever the server computes at Pay.
 - **No backend validation beyond the mock.** The engines are pure, so a real backend could reuse them as they are.
-
-## Unfinished
-- MSW handlers have no HTTP-level unit tests of their own. They are exercised end-to-end by the Playwright suite (`e2e/`), and the logic underneath is unit-tested through `ShopServer`.
-
-## Time spent
-_TODO: fill in actual hours._

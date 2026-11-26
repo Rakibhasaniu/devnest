@@ -1,0 +1,66 @@
+{
+  "product": { "id": "breakfast", "name": "Build Your Breakfast", "basePrice": 25000 },
+  "currency": "BDT",
+  "moneyUnit": "poisha",
+  "groups": [
+    { "id": "bread", "name": "Bread", "min": 1, "max": 1, "options": [
+      { "id": "toast", "name": "Toast", "price": 0, "uses": { "toast": 1 } },
+      { "id": "paratha", "name": "Paratha", "price": 2000, "uses": { "paratha": 1 } },
+      { "id": "croissant", "name": "Croissant", "price": 6000, "uses": { "croissant": 1 } }
+    ] },
+    { "id": "eggs", "name": "Eggs", "min": 2, "max": 6, "step": 2, "options": [
+      { "id": "fried", "name": "Fried", "price": 3000, "uses": { "egg": 1 } },
+      { "id": "scrambled", "name": "Scrambled", "price": 3500, "uses": { "egg": 1 } },
+      { "id": "omelette", "name": "Omelette", "price": 7000, "uses": { "egg": 2 } }
+    ] },
+    { "id": "protein", "name": "Protein", "min": 1, "max": 3, "options": [
+      { "id": "sausage", "name": "Chicken Sausage", "price": 6000, "uses": { "sausage": 1 } },
+      { "id": "bacon", "name": "Beef Bacon", "price": 9000, "uses": { "bacon": 1 } },
+      { "id": "tofu", "name": "Tofu", "price": 5000, "uses": { "tofu": 1 } }
+    ] },
+    { "id": "extras", "name": "Extras", "min": 0, "max": 4, "options": [
+      { "id": "hashbrown", "name": "Hash Brown", "price": 4000, "uses": { "hashbrown": 1 } },
+      { "id": "mushroom", "name": "Mushroom", "price": 3000, "uses": { "mushroom": 1 } },
+      { "id": "beans", "name": "Baked Beans", "price": 2500, "uses": { "beans": 1 } },
+      { "id": "cheese", "name": "Cheese", "price": 3500, "uses": { "cheese": 1 } }
+    ] },
+    { "id": "sauce", "name": "Sauce", "min": 0, "maxDistinct": 2, "maxPerOption": 1, "options": [
+      { "id": "ketchup", "name": "Ketchup", "price": 0, "uses": {} },
+      { "id": "hollandaise", "name": "Hollandaise", "price": 2500, "uses": { "hollandaise": 1 } },
+      { "id": "chili", "name": "Chili", "price": 1000, "uses": {} }
+    ] }
+  ],
+  "rules": [
+    { "id": "R1", "type": "requires", "option": "hollandaise", "anyOf": ["scrambled", "omelette"] },
+    { "id": "R2", "type": "excludes", "option": "tofu", "options": ["sausage", "bacon"] },
+    { "id": "R3", "type": "overrideLimit", "option": "croissant", "groupId": "extras", "max": 2 },
+    { "id": "R4", "type": "excludes", "option": "chili", "options": ["hollandaise"] }
+  ],
+  "ingredients": [
+    { "id": "egg", "name": "egg", "stock": 10 },
+    { "id": "sausage", "name": "sausage", "stock": 4 },
+    { "id": "bacon", "name": "bacon", "stock": 3 },
+    { "id": "tofu", "name": "tofu", "stock": 5 },
+    { "id": "croissant", "name": "croissant", "stock": 2 },
+    { "id": "paratha", "name": "paratha", "stock": 10 },
+    { "id": "toast", "name": "toast", "stock": 20 },
+    { "id": "hashbrown", "name": "hash brown", "stock": 6 },
+    { "id": "mushroom", "name": "mushroom", "stock": 6 },
+    { "id": "beans", "name": "baked beans", "stock": 8 },
+    { "id": "cheese", "name": "cheese", "stock": 4 },
+    { "id": "hollandaise", "name": "hollandaise", "stock": 5 }
+  ],
+  "promotions": {
+    "extrasDeal": { "id": "P2", "label": "Extras deal: every 3rd extra free", "groupId": "extras", "every": 3 },
+    "combo": { "id": "P1", "label": "Combo 10% off", "percent": 10, "conditions": [
+      { "groupId": "eggs", "minUnits": 4 },
+      { "groupId": "protein", "minUnits": 2 }
+    ] },
+    "cartDiscounts": [
+      { "id": "C1", "type": "threshold", "label": "100 BDT off orders of 1,200+", "amount": 10000, "minSubtotal": 120000 },
+      { "id": "C2", "type": "coupon", "label": "MORNING15", "code": "MORNING15", "percent": 15, "cap": 15000, "timeZone": "Asia/Dhaka", "validBefore": "11:00" }
+    ],
+    "tieBreak": ["C1", "C2"],
+    "vatPercent": 5
+  }
+}
